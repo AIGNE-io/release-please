@@ -1,5 +1,5 @@
 {
-  "name": "release-please",
+  "name": "@aigne/release-please",
   "version": "17.1.2",
   "description": "generate release PRs based on the conventionalcommits.org spec",
   "main": "./build/src/index.js",
