@@ -212,6 +212,7 @@ export interface ManifestOptions {
   commitSearchDepth?: number;
   logger?: Logger;
   dateFormat?: string;
+  releaseStable?: boolean;
 }
 
 export interface ReleaserPackageConfig extends ReleaserConfigJson {
@@ -325,6 +326,7 @@ export class Manifest {
   readonly commitSearchDepth: number;
   readonly logger: Logger;
   private pullRequestOverflowHandler: PullRequestOverflowHandler;
+  private releaseStable?: boolean;
 
   /**
    * Create a Manifest from explicit config in code. This assumes that the
@@ -407,6 +409,7 @@ export class Manifest {
       this.github,
       this.logger
     );
+    this.releaseStable = manifestOptions?.releaseStable;
   }
 
   /**
@@ -523,6 +526,11 @@ export class Manifest {
    */
   async buildPullRequests(): Promise<ReleasePullRequest[]> {
     this.logger.info('Building pull requests');
+    if (this.releaseStable) {
+      this.logger.info('Stabilizing pre-releases');
+      return this.stabilizePrereleases();
+    }
+
     const pathsByComponent = await this.getPathsByComponent();
     const strategiesByPath = await this.getStrategiesByPath();
 
@@ -1060,12 +1068,8 @@ export class Manifest {
    *
    * @returns {PullRequest[]} Pull request numbers of release pull requests
    */
-  async createPullRequests({
-    releaseStable,
-  }: {releaseStable?: boolean} = {}): Promise<(PullRequest | undefined)[]> {
-    const candidatePullRequests = releaseStable
-      ? await this.stabilizePrereleases()
-      : await this.buildPullRequests();
+  async createPullRequests(): Promise<(PullRequest | undefined)[]> {
+    const candidatePullRequests = await this.buildPullRequests();
     if (candidatePullRequests.length === 0) {
       return [];
     }

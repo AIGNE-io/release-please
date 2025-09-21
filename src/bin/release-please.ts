@@ -53,6 +53,7 @@ interface GitHubArgs {
   // deprecated in favor of targetBranch
   defaultBranch?: string;
   targetBranch?: string;
+  releaseStable?: boolean;
 }
 
 interface ManifestArgs {
@@ -542,9 +543,7 @@ const createReleasePullRequestCommand: yargs.CommandModule<
         }
       }
     } else {
-      const pullRequestNumbers = await manifest.createPullRequests({
-        releaseStable: argv.releaseStable,
-      });
+      const pullRequestNumbers = await manifest.createPullRequests();
       console.log(pullRequestNumbers);
     }
   },
@@ -915,6 +914,7 @@ function extractManifestOptions(
   if ('draftPullRequest' in argv && argv.draftPullRequest !== undefined) {
     manifestOptions.draftPullRequest = argv.draftPullRequest;
   }
+  manifestOptions.releaseStable = argv.releaseStable;
   return manifestOptions;
 }
 
