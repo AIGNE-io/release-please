@@ -80,6 +80,7 @@ interface ManifestConfigArgs {
   component?: string;
   packageName?: string;
   releaseType?: ReleaseType;
+  releaseStable?: boolean;
 }
 
 interface ReleaseArgs {
@@ -391,6 +392,11 @@ function manifestConfigOptions(
       describe: 'what type of repo is a release being created for?',
       choices: getReleaserTypes(),
       default: defaultType,
+    })
+    .option('release-stable', {
+      type: 'boolean',
+      default: false,
+      describe: 'bump the prerelease versions to the stable version',
     });
 }
 
@@ -536,7 +542,9 @@ const createReleasePullRequestCommand: yargs.CommandModule<
         }
       }
     } else {
-      const pullRequestNumbers = await manifest.createPullRequests();
+      const pullRequestNumbers = await manifest.createPullRequests({
+        releaseStable: argv.releaseStable,
+      });
       console.log(pullRequestNumbers);
     }
   },

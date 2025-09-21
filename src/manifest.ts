@@ -901,12 +901,171 @@ export class Manifest {
   }
 
   /**
+   * Build pull requests to stabilize all prerelease versions in the manifest.
+   *
+   * Finds all packages with prerelease versions (e.g., 1.0.0-alpha.1) and
+   * creates pull requests to bump them to stable versions (e.g., 1.0.0).
+   *
+   * @returns {ReleasePullRequest[]} The candidate pull requests to stabilize prereleases
+   */
+  async stabilizePrereleases(): Promise<ReleasePullRequest[]> {
+    this.logger.info('Building pull requests to stabilize prerelease versions');
+    const strategiesByPath = await this.getStrategiesByPath();
+
+    // Find packages with prerelease versions
+    const prereleasePaths: string[] = [];
+    const stabilizedVersions: Record<string, Version> = {};
+
+    for (const path in this.releasedVersions) {
+      const currentVersion = this.releasedVersions[path];
+      if (currentVersion.preRelease) {
+        this.logger.info(
+          `Found prerelease version for path ${path}: ${currentVersion.toString()}`
+        );
+
+        // Create stabilized version by removing prerelease part
+        const stabilizedVersion = new Version(
+          currentVersion.major,
+          currentVersion.minor,
+          currentVersion.patch
+          // No preRelease or build parts
+        );
+
+        prereleasePaths.push(path);
+        stabilizedVersions[path] = stabilizedVersion;
+        this.logger.info(`Will stabilize to: ${stabilizedVersion.toString()}`);
+      }
+    }
+
+    if (prereleasePaths.length === 0) {
+      this.logger.info('No prerelease versions found to stabilize');
+      return [];
+    }
+
+    // Build release pull requests for each prerelease package
+    let newReleasePullRequests: CandidateReleasePullRequest[] = [];
+    for (const path of prereleasePaths) {
+      const config = this.repositoryConfig[path];
+      if (!config) {
+        this.logger.warn(`No configuration found for path: ${path}, skipping`);
+        continue;
+      }
+
+      this.logger.info(`Building stabilization pull request for path: ${path}`);
+      this.logger.debug(`type: ${config.releaseType}`);
+      this.logger.debug(`targetBranch: ${this.targetBranch}`);
+
+      const strategy = strategiesByPath[path];
+      const stabilizedVersion = stabilizedVersions[path];
+
+      // Build release pull request with the stabilized version
+      const releasePullRequest = await strategy.buildReleasePullRequest(
+        [], // No commits needed for stabilization
+        {
+          // Use current release as the "latest"
+          tag: new TagName(
+            this.releasedVersions[path],
+            await strategy.getComponent(),
+            config.tagSeparator,
+            config.includeVInTag
+          ),
+          sha: '',
+          notes: '',
+        },
+        config.draftPullRequest ?? this.draftPullRequest,
+        this.labels,
+        {
+          newVersion: stabilizedVersion,
+        }
+      );
+
+      if (releasePullRequest) {
+        // Update manifest with the stabilized version - same condition as buildPullRequests
+        if (
+          releasePullRequest.version &&
+          isPublishedVersion(strategy, releasePullRequest.version)
+        ) {
+          const versionsMap: VersionsMap = new Map();
+          versionsMap.set(path, stabilizedVersion);
+          releasePullRequest.updates.push({
+            path: this.manifestPath,
+            createIfMissing: false,
+            updater: new ReleasePleaseManifest({
+              version: releasePullRequest.version,
+              versionsMap,
+            }),
+          });
+        }
+
+        newReleasePullRequests.push({
+          path,
+          config,
+          pullRequest: releasePullRequest,
+        });
+      }
+    }
+
+    // Combine pull requests into 1 unless configured for separate
+    // pull requests
+    if (!this.separatePullRequests) {
+      const mergeOptions: MergeOptions = {
+        pullRequestTitlePattern: this.groupPullRequestTitlePattern,
+      };
+      // Find the first repositoryConfig item that has a set value
+      // for the options that can be passed to the merge plugin
+      for (const path in this.repositoryConfig) {
+        const config = this.repositoryConfig[path];
+        if (
+          'pullRequestHeader' in config &&
+          !('pullRequestHeader' in mergeOptions)
+        ) {
+          mergeOptions.pullRequestHeader = config.pullRequestHeader;
+        }
+        if (
+          'pullRequestFooter' in config &&
+          !('pullRequestFooter' in mergeOptions)
+        ) {
+          mergeOptions.pullRequestFooter = config.pullRequestFooter;
+        }
+        if (
+          'componentNoSpace' in config &&
+          !('componentNoSpace' in mergeOptions)
+        ) {
+          mergeOptions.componentNoSpace = config.componentNoSpace;
+        }
+      }
+      this.plugins.push(
+        new Merge(
+          this.github,
+          this.targetBranch,
+          this.repositoryConfig,
+          mergeOptions
+        )
+      );
+    }
+
+    // Apply plugins similar to buildPullRequests
+    for (const plugin of this.plugins) {
+      this.logger.debug(`running plugin: ${plugin.constructor.name}`);
+      newReleasePullRequests = await plugin.run(newReleasePullRequests);
+    }
+
+    return newReleasePullRequests.map(
+      pullRequestWithConfig => pullRequestWithConfig.pullRequest
+    );
+  }
+
+  /**
    * Opens/updates all candidate release pull requests for this repository.
    *
    * @returns {PullRequest[]} Pull request numbers of release pull requests
    */
-  async createPullRequests(): Promise<(PullRequest | undefined)[]> {
-    const candidatePullRequests = await this.buildPullRequests();
+  async createPullRequests({
+    releaseStable,
+  }: {releaseStable?: boolean} = {}): Promise<(PullRequest | undefined)[]> {
+    const candidatePullRequests = releaseStable
+      ? await this.stabilizePrereleases()
+      : await this.buildPullRequests();
     if (candidatePullRequests.length === 0) {
       return [];
     }
